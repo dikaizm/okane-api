@@ -387,7 +387,7 @@ func listOAuthClients(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(w, r) {
 		return
 	}
-	listJSON(w, r, `SELECT c.id, c.name, c.redirect_uris, c.created_at,
+	listJSON(w, r, `SELECT c.id, c.name AS client_name, c.redirect_uris, c.created_at,
 		(SELECT count(*) FROM oauth_tokens t WHERE t.client_id = c.id AND t.expires_at > now()) AS active_tokens
 		FROM oauth_clients c`, filter{}, "ORDER BY c.created_at DESC")
 }

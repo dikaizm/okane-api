@@ -1,10 +1,11 @@
 import { get, type Run, type Settings } from "@/lib/api";
 import { Form } from "@/components/form";
 import { Field, fmtDate, label, PageHeader, Section, Table } from "@/components/ui";
-import { runDiscovery, saveAutomation } from "@/app/actions";
+import { revokeClient, runDiscovery, saveAutomation } from "@/app/actions";
 
 export default async function Automation() {
-  const [s, runs] = await Promise.all([get<Settings>("/settings"), get<Run[]>("/discovery/runs")]);
+  const [s, runs, clients] = await Promise.all([get<Settings>("/settings"), get<Run[]>("/discovery/runs"),
+    get<{ id: string; client_name: string; created_at: string; active_tokens: number }[]>("/oauth/clients")]);
   const d = s.config.discovery;
   const api = (process.env.API_URL ?? "http://localhost:8090") + "/mcp";
 
@@ -47,25 +48,33 @@ export default async function Automation() {
         </Section>
 
         <Section title="Agents (MCP)">
-          <div className="card space-y-3 p-4 text-sm">
+          <div className="card space-y-4 p-4 text-sm">
             <p>
-              External agents connect to the backend&apos;s MCP endpoint with the <strong>agent token</strong> (<code>AGENT_TOKEN</code> in
-              <code> backend/.env</code>). They can search, add companies, publications, websites, signals, sourced facts, contacts,
-              opportunity assessments and outreach drafts, and view publication pages as images. Approving outreach, reviewing
+              Agents can search and add companies, publications, websites, signals, sourced facts, contacts, opportunity
+              assessments and outreach drafts, and view publication pages as images. Approving outreach, reviewing
               opportunities and changing settings stays with you.
             </p>
             <div>
-              <div className="text-xs text-muted">Endpoint (streamable HTTP)</div>
+              <div className="text-xs text-muted">MCP endpoint (streamable HTTP)</div>
               <code className="block break-all rounded bg-background p-2 text-xs">{api}</code>
             </div>
-            <div>
-              <div className="text-xs text-muted">Claude Code</div>
-              <code className="block break-all rounded bg-background p-2 text-xs">
-                claude mcp add --transport http okane {api} --header &quot;Authorization: Bearer $OKANE_AGENT_TOKEN&quot;
-              </code>
+            <div className="space-y-1">
+              <div className="font-medium">claude.ai (web, desktop, mobile)</div>
+              <ol className="list-decimal space-y-0.5 pl-5 text-muted">
+                <li>Settings → Connectors → <em>Add custom connector</em></li>
+                <li>Name <code>Okane</code>, URL above, leave OAuth fields empty</li>
+                <li>Click Connect → approve with your owner password (same as dashboard login)</li>
+              </ol>
             </div>
-            <p className="text-xs text-muted">Example prompt: “Find 10 Indonesian listed companies whose 2025 sustainability report PDFs are public, add them, review the design of 5 pages each, and assess opportunities.”</p>
+            <div className="space-y-1">
+              <div className="font-medium">Claude Code / opencode / Cursor</div>
+              <code className="block break-all rounded bg-background p-2 text-xs">claude mcp add --transport http okane {api}</code>
+              <p className="text-xs text-muted">Signs in with OAuth in the browser. Or skip OAuth with the static agent token as header <code>Authorization: Bearer &lt;AGENT_TOKEN&gt;</code>.</p>
+            </div>
           </div>
+          <Table head={["Connected app", "Since", "Active tokens", ""]} empty="No apps connected via OAuth yet."
+            rows={clients.map((c) => [c.client_name, fmtDate(c.created_at), c.active_tokens,
+              <Form key="r" action={revokeClient.bind(null, c.id)}><button className="btn-ghost text-xs">Revoke</button></Form>])} />
         </Section>
       </div>
 

@@ -19,8 +19,8 @@ Secrets (generated locally, git-ignored):
 
 | File | Keys |
 |---|---|
-| `backend/.env` | `ADMIN_TOKEN` (dashboard), `AGENT_TOKEN` (agents/MCP), `DATABASE_URL`, `BRAVE_API_KEY` (optional, search discovery) |
-| `dashboard/.env.local` | `API_TOKEN` (= ADMIN_TOKEN), `DASHBOARD_PASSWORD`, `SESSION_SECRET`, `API_URL` |
+| `backend/.env` | `ADMIN_TOKEN` (dashboard), `AGENT_TOKEN` (agents/MCP), `OWNER_PASSWORD`, `DATABASE_URL`, `BRAVE_API_KEY` (optional) |
+| `dashboard/.env.local` | `API_TOKEN` (= ADMIN_TOKEN), `SESSION_SECRET`, `API_URL` (login uses `OWNER_PASSWORD` in `backend/.env`) |
 
 ## How it works
 
@@ -72,8 +72,24 @@ header `Authorization: Bearer <AGENT_TOKEN>`.
 
 stdio mode runs the same tools and forwards calls to the running API, so the server still enforces auth.
 
-**claude.ai (web)** — not supported yet: claude.ai connects from Anthropic's cloud, so it needs a public HTTPS URL
-plus OAuth (dynamic client registration, PKCE S256, callback `https://claude.ai/api/mcp/auth_callback`).
+**claude.ai (web/desktop/mobile)** — Settings → Connectors → Add custom connector → URL
+`https://okane-api.stelarlab.co/mcp` (OAuth fields empty) → Connect → approve with `OWNER_PASSWORD`.
+The backend is its own OAuth 2.1 server: RFC 9728/8414 metadata, dynamic client registration (only the claude.ai
+callbacks and loopback redirects are accepted), PKCE S256, 1 h access tokens, rotating 30-day refresh tokens.
+OAuth tokens always get the agent role. Revoke apps under Automation → Connected apps.
+
+## Deployment
+
+| Part | Where | How |
+|---|---|---|
+| API + MCP + workers | stelar-server-02 `/opt/okane` (`deploy/compose.yml`) | push to `main` → Actions builds `ghcr.io/dikaizm/okane-api` → on server: `docker compose pull && docker compose up -d` |
+| Postgres 17 | same compose stack, volume `okane_pgdata` | — |
+| TLS / proxy | host Caddy, block in `deploy/Caddyfile.snippet` | `okane-api.stelarlab.co` → `localhost:8031` |
+| Dashboard | Vercel project `stelarlab/okane-dashboard` | `cd dashboard && vercel deploy --prod` |
+
+Server secrets live only in `/opt/okane/.env` (see `deploy/.env.example`). Vercel env: `API_URL`, `API_TOKEN`
+(= server `ADMIN_TOKEN`), `SESSION_SECRET`. Dashboard login checks `OWNER_PASSWORD` on the API (shared lockout with
+OAuth consent). PDFs/page renders load from the API via signed, expiring URLs (no token in the browser).
 
 ## REST API (bearer token)
 

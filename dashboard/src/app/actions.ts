@@ -182,3 +182,8 @@ export async function saveAutomation(_: State, fd: FormData) {
     c.websites = { reaudit_days: Number(fd.get("reaudit_days")) };
   }, "Automation saved");
 }
+
+export async function revokeClient(id: string, _: State, fd: FormData) {
+  void fd;
+  return attempt(() => send(`/oauth/clients/${encodeURIComponent(id)}`, "DELETE", {}), "Revoked");
+}
