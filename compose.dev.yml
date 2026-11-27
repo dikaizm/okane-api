@@ -1,3 +1,6 @@
+# Local dev Postgres. Project name pinned so the existing volume is kept.
+name: okane-factory
+
 services:
   db:
     image: postgres:17-alpine

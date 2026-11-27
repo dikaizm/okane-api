@@ -1,0 +1,10 @@
+bin/
+data/
+.env
+*_test.go
+deploy/
+.github/
+.mcp.json
+opencode.json
+README.md
+compose.dev.yml

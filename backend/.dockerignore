@@ -1,4 +1,0 @@
-bin/
-data/
-.env
-*_test.go
