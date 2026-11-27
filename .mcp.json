@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "okane": {
+      "type": "http",
+      "url": "http://localhost:8090/mcp",
+      "headers": { "Authorization": "Bearer ${OKANE_AGENT_TOKEN}" }
+    }
+  }
+}

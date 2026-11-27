@@ -1,0 +1,12 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: okane
+      POSTGRES_PASSWORD: okane
+      POSTGRES_DB: okane
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+volumes:
+  pgdata:

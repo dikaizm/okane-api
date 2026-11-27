@@ -1,0 +1,37 @@
+# Production stack on stelar-server-02: Postgres + API. Caddy (host) terminates TLS for okane-api.stelarlab.co.
+# Usage: cp .env.example .env (fill secrets) && docker compose pull && docker compose up -d
+name: okane
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: okane
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: okane
+    # small box (2 GB RAM shared with other stacks)
+    command: postgres -c shared_buffers=32MB -c max_connections=30 -c work_mem=4MB
+    volumes: [pgdata:/var/lib/postgresql/data]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U okane"]
+      interval: 10s
+      retries: 5
+
+  api:
+    image: ghcr.io/dikaizm/okane-api:${API_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://okane:${POSTGRES_PASSWORD}@db:5432/okane?sslmode=disable
+      DATA_DIR: /data
+    ports: ["127.0.0.1:8031:8090"]
+    volumes: [okane-data:/data]
+    mem_limit: 256m
+    depends_on:
+      db: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  okane-data:
