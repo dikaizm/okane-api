@@ -53,6 +53,7 @@ func main() {
 	mux := http.NewServeMux()
 	routes(mux)
 	oauthRoutes(mux)
+	screenshotRoutes(mux)
 	mux.Handle("/mcp", mcpHandler(mux))
 
 	go publicationWorker(ctx)

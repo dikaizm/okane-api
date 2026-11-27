@@ -192,3 +192,22 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
   expires_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- ---- v4: website screenshots (server-captured or agent-uploaded) ----
+CREATE TABLE IF NOT EXISTS screenshots (
+  id         BIGSERIAL PRIMARY KEY,
+  website_id BIGINT NOT NULL REFERENCES websites(id) ON DELETE CASCADE,
+  page_url   TEXT NOT NULL,
+  viewport   TEXT NOT NULL DEFAULT 'desktop' CHECK (viewport IN ('desktop','mobile','tablet','other')),
+  label      TEXT,
+  note       TEXT,
+  file       TEXT NOT NULL,              -- sha256.ext under DATA_DIR/screenshots
+  mime       TEXT NOT NULL,
+  width      INT,
+  height     INT,
+  bytes      INT NOT NULL,
+  source     TEXT NOT NULL CHECK (source IN ('server','agent')),
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS screenshots_website_idx ON screenshots(website_id, created_at DESC);

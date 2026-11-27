@@ -97,7 +97,12 @@ func getWebsite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	analyses, err := queryJSON(ctx, `SELECT * FROM website_analyses WHERE website_id = $1 ORDER BY created_at DESC`, id)
-	respond(w, map[string]any{"website": site, "analyses": analyses}, err)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	shots, err := queryJSON(ctx, screenshotSelect+` WHERE s.website_id = $1 ORDER BY s.created_at DESC`, id)
+	respond(w, map[string]any{"website": site, "analyses": analyses, "screenshots": shots}, err)
 }
 
 func reauditWebsite(w http.ResponseWriter, r *http.Request) {

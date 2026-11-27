@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -106,7 +108,12 @@ func tools() []mcpTool {
 			"status": enum("", "pending", "auditing", "audited", "failed"), "company_id": companyID, "max_score": num("only scores ≤ this"), "q": str("")}, nil},
 		{"add_website", "Queue a company website for audit (company created by domain if needed).", "POST", "/api/websites", map[string]any{
 			"url": str("homepage"), "company_id": companyID, "name": str("company name if new")}, []string{"url"}},
-		{"get_website", "Website details with full audit history (measured data, scores).", "GET", "/api/websites/{id}", map[string]any{"id": id}, []string{"id"}},
+		{"get_website", "Website details with audit history (measured data, scores) and stored screenshots.", "GET", "/api/websites/{id}", map[string]any{"id": id}, []string{"id"}},
+		{"save_website_screenshot", "Attach a screenshot to a website: give file_path (local file, stdio mode), a public image_url, or image_base64. png/jpeg/webp/gif ≤10 MB.", "POST", "/api/websites/{id}/screenshots", map[string]any{
+			"id": num("website id (add_website first)"), "file_path": str("path to a local image file — stdio mode only (the local proxy uploads it)"),
+			"image_url": str("public URL of the image"), "image_base64": str("base64 or data: URL (small images only)"),
+			"page_url": str("page the screenshot shows"), "viewport": enum("", "desktop", "mobile", "tablet", "other"),
+			"label": str("what it shows, e.g. 'homepage hero', 'mobile nav overflow'"), "note": str("observation tied to this image")}, []string{"id"}},
 		{"add_website_analysis", "Attach an analysis. source=ai for visual/UX judgement (no measured data allowed); tool sources (lighthouse, axe) for measurements.", "POST", "/api/websites/{id}/analyses", map[string]any{
 			"id": id, "source": str("ai | lighthouse | axe | manual"), "overall_score": num("0–100"),
 			"scores":   obj("0–100: visual_design, ux, responsiveness, accessibility, performance, business_effectiveness"),
@@ -147,10 +154,12 @@ Rules: every signal, fact, contact and opportunity needs a public source URL. Ke
 inferences. Poor design is not proof of buying intent — combine it with commercial signals. Never fabricate
 contacts, revenue or employee counts. You cannot approve or send outreach, review opportunities or change
 settings: those need a human in the dashboard. To evaluate a publication's design, call get_publication_pages
-for the cover and several internal pages, then add_publication_analysis.`
+for the cover and several internal pages, then add_publication_analysis. To record how a website looks, take
+screenshots with your own browser tools and attach them with save_website_screenshot, then add_website_analysis with
+source=ai and the screenshot ids in "screenshots". Base visual claims only on what the images show.`
 
 func mcpHandler(api http.Handler) http.Handler {
-	server := newMCPServer(api)
+	server := newMCPServer(api, false)
 	// JSON responses instead of SSE streams: survives proxies/CDNs that buffer event streams.
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{JSONResponse: true})
 }
@@ -177,12 +186,13 @@ func runStdio() {
 		r.Host = target.Host
 		r.Header.Set("Authorization", "Bearer "+tok)
 	}
-	if err := newMCPServer(proxy).Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+	if err := newMCPServer(proxy, true).Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func newMCPServer(api http.Handler) *mcp.Server {
+// local = stdio proxy running on the agent's machine (may read local files for uploads).
+func newMCPServer(api http.Handler, local bool) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "okane", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: mcpInstructions})
 	for _, t := range tools() {
 		schema := map[string]any{"type": "object", "properties": t.props}
@@ -198,6 +208,23 @@ func newMCPServer(api http.Handler) *mcp.Server {
 					return errResult("arguments must be a JSON object"), nil
 				}
 			}
+			if p, ok := args["file_path"].(string); ok && p != "" {
+				if !local {
+					return errResult("file_path only works with the local stdio proxy (okane mcp-stdio); over HTTP send image_url or image_base64"), nil
+				}
+				b, err := os.ReadFile(p)
+				if err != nil {
+					return errResult("cannot read file_path: " + err.Error()), nil
+				}
+				if len(b) > maxImageBytes {
+					return errResult("file larger than 10 MB"), nil
+				}
+				args["image_base64"] = base64.StdEncoding.EncodeToString(b)
+				if args["page_url"] == nil {
+					args["page_url"] = "file:" + filepath.Base(p)
+				}
+			}
+			delete(args, "file_path")
 			status, body, _ := callAPI(ctx, api, t.method, t.path, args, clientName(req))
 			if status >= 400 {
 				return errResult(fmt.Sprintf("HTTP %d: %s", status, body)), nil
@@ -234,7 +261,33 @@ func newMCPServer(api http.Handler) *mcp.Server {
 		return res, nil
 	})
 
+	server.AddTool(&mcp.Tool{
+		Name:        "get_website_screenshot",
+		Description: "Return a stored website screenshot as an image (ids from get_website).",
+		InputSchema: map[string]any{"type": "object", "required": []string{"screenshot_id"}, "properties": map[string]any{
+			"screenshot_id": num("screenshot id")}},
+	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var in struct {
+			ID int64 `json:"screenshot_id"`
+		}
+		json.Unmarshal(req.Params.Arguments, &in)
+		return withImage(ctx, api, req, []byte(fmt.Sprintf(`{"id":%d}`, in.ID)))
+	})
+
 	return server
+}
+
+// withImage returns the screenshot JSON plus the image itself so a vision model can look at it.
+func withImage(ctx context.Context, api http.Handler, req *mcp.CallToolRequest, meta []byte) (*mcp.CallToolResult, error) {
+	var row struct {
+		ID int64 `json:"id"`
+	}
+	json.Unmarshal(meta, &row)
+	status, img, ctype := callAPI(ctx, api, "GET", fmt.Sprintf("/api/screenshots/%d/image", row.ID), nil, clientName(req))
+	if status >= 400 || !strings.HasPrefix(ctype, "image/") {
+		return errResult(fmt.Sprintf("screenshot %d: HTTP %d: %s", row.ID, status, img)), nil
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(meta)}, &mcp.ImageContent{Data: img, MIMEType: ctype}}}, nil
 }
 
 // callAPI runs a request against the REST mux in-process as the agent role.

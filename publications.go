@@ -33,7 +33,13 @@ const (
 	maxPDFBytes = 200 << 20
 )
 
-var httpClient = &http.Client{Timeout: 3 * time.Minute}
+// httpClient is used for every outbound fetch of agent/search-supplied URLs; safeDial blocks private addresses.
+var httpClient = &http.Client{Timeout: 3 * time.Minute, Transport: func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = safeDial
+	t.Proxy = nil
+	return t
+}()}
 
 const publicationSelect = `SELECT p.id, p.company_id, c.name AS company_name, p.url, p.sha256, p.title, p.category, p.year,
 	p.page_count, p.status, p.error, p.duplicate_of, p.source_query, p.search_title, p.snippet, p.size_bytes, p.meta,

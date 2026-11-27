@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"image"
+	"image/png"
+	"net"
 	"net/url"
 	"testing"
 )
@@ -142,5 +146,23 @@ func TestOAuthRedirects(t *testing.T) {
 	if !redirectMatches(reg, "http://localhost:51234/callback") || redirectMatches(reg, "http://localhost:1/other") ||
 		!redirectMatches(reg, "https://claude.ai/api/mcp/auth_callback") || redirectMatches(reg, "https://claude.ai/api/mcp/auth_callback2") {
 		t.Error("redirectMatches wrong")
+	}
+}
+
+func TestSniffImageAndBlockedIP(t *testing.T) {
+	var buf bytes.Buffer
+	png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 3)))
+	png1x1 := buf.Bytes()
+	if mime, w, h, err := sniffImage(png1x1); err != nil || mime != "image/png" || w != 2 || h != 3 {
+		t.Errorf("png: %s %dx%d %v", mime, w, h, err)
+	}
+	if _, _, _, err := sniffImage([]byte("<html>not an image</html>")); err == nil {
+		t.Error("html accepted as image")
+	}
+	for ip, want := range map[string]bool{"127.0.0.1": true, "10.1.2.3": true, "192.168.1.1": true, "169.254.169.254": true,
+		"100.64.0.1": true, "::1": true, "0.0.0.0": true, "8.8.8.8": false, "116.212.75.62": false, "2606:4700::1111": false} {
+		if got := blockedIP(net.ParseIP(ip)); got != want {
+			t.Errorf("blockedIP(%s) = %v", ip, got)
+		}
 	}
 }

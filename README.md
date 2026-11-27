@@ -33,7 +33,12 @@ go test ./...
 
 ## MCP
 
-28 tools (search_companies, add_publication, get_publication_pages → images, add_opportunity, draft_outreach, …).
+30 tools (search_companies, add_publication, get_publication_pages → images, add_opportunity, draft_outreach, …).
+
+**Website screenshots** — agents take screenshots with their own browser tools and attach them:
+`save_website_screenshot` with `file_path` (stdio proxy reads the local file), a public `image_url`, or `image_base64`
+(png/jpeg/webp/gif ≤10 MB). `get_website_screenshot` returns a stored image; `get_website` lists them. Reference
+screenshot ids in `add_website_analysis.screenshots`. Images show in the dashboard's company Website tab.
 
 | Client | Setup |
 |---|---|
@@ -66,6 +71,7 @@ Host Caddy terminates TLS (`deploy/Caddyfile.snippet`) → `localhost:8031`. Pos
 `POST /api/discovery/publications` · `GET /api/discovery/runs` · `GET|POST /api/websites` · `GET /api/websites/{id}` ·
 `POST /api/websites/{id}/audit` · `POST /api/websites/{id}/analyses` · `GET|POST /api/opportunities` ·
 `PATCH /api/opportunities/{id}` · `GET|POST /api/contacts` · `GET|POST /api/outreach` · `PATCH /api/outreach/{id}` ·
-`GET|PUT /api/settings` · `GET /api/oauth/clients` · `DELETE /api/oauth/clients/{id}` · `POST /api/owner/verify`
+`GET|PUT /api/settings` · `GET|POST /api/websites/{id}/screenshots` · `GET /api/screenshots/{id}/image` ·
+`DELETE /api/screenshots/{id}` · `GET /api/oauth/clients` · `DELETE /api/oauth/clients/{id}` · `POST /api/owner/verify`
 
-Signed (no token): `GET /files/publications/{id}/file|pages/{n}?exp=&sig=` — HMAC-SHA256(ADMIN_TOKEN, `path|exp`).
+Signed (no token): `GET /files/publications/{id}/file|pages/{n}?exp=&sig=`, `GET /files/screenshots/{id}?exp=&sig=` — HMAC-SHA256(ADMIN_TOKEN, `path|exp`).
