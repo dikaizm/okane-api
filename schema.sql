@@ -211,3 +211,26 @@ CREATE TABLE IF NOT EXISTS screenshots (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS screenshots_website_idx ON screenshots(website_id, created_at DESC);
+
+-- ---- v5: prospect redesign sites (one self-contained HTML page per company, versioned) ----
+CREATE TABLE IF NOT EXISTS sites (
+  id              BIGSERIAL PRIMARY KEY,
+  company_id      BIGINT NOT NULL UNIQUE REFERENCES companies(id) ON DELETE CASCADE,
+  slug            TEXT NOT NULL UNIQUE,            -- stable: never changes when the company is renamed
+  key             TEXT NOT NULL CHECK (key ~ '^[a-z0-9]{6}$'),
+  brief           TEXT NOT NULL DEFAULT '',
+  published       BOOLEAN NOT NULL DEFAULT false,
+  current_version INT NOT NULL DEFAULT 0,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS site_versions (
+  site_id    BIGINT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  version    INT NOT NULL,
+  html       TEXT NOT NULL,
+  note       TEXT,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (site_id, version)
+);

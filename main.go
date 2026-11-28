@@ -54,6 +54,7 @@ func main() {
 	routes(mux)
 	oauthRoutes(mux)
 	screenshotRoutes(mux)
+	siteRoutes(mux)
 	mux.Handle("/mcp", mcpHandler(mux))
 
 	go publicationWorker(ctx)

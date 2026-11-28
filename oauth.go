@@ -49,7 +49,8 @@ func oauthRoutes(mux *http.ServeMux) {
 // publicPath = reachable without a bearer token.
 func publicPath(p string) bool {
 	return p == "/api/health" || strings.HasPrefix(p, "/.well-known/") || strings.HasPrefix(p, "/oauth/") ||
-		strings.HasPrefix(p, "/files/") // signed URLs, verified in signedFile
+		strings.HasPrefix(p, "/files/") || // signed URLs, verified in signedFile
+		strings.HasPrefix(p, "/site/") // key-gated prospect sites, verified in serveSite
 }
 
 // baseURL is PUBLIC_URL, or derived from the request (works behind a TLS-terminating proxy).

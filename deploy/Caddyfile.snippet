@@ -1,4 +1,21 @@
 okane-api.stelarlab.co {
 	encode zstd gzip
-	reverse_proxy localhost:8031
+	# prospect sites are served only from dev.stelarlab.co (separate origin from the API)
+	handle /site/* {
+		respond 404
+	}
+	handle {
+		reverse_proxy localhost:8031
+	}
+}
+
+# prospect redesign sites: only /site/* is reachable on this host, never /api, /mcp or /files
+dev.stelarlab.co {
+	encode zstd gzip
+	handle /site/* {
+		reverse_proxy localhost:8031
+	}
+	handle {
+		respond 404
+	}
 }

@@ -120,6 +120,13 @@ func tools() []mcpTool {
 			"measured": obj("raw tool output (tool sources only)"), "ai_findings": arr("findings", obj("{area, issue, evidence, recommendation}")),
 			"screenshots": arr("screenshot URLs", str("")), "model": str("")}, []string{"id", "source"}},
 
+		{"get_site", "Get a company's redesign-site state: saved brief, public link (with key), version history. With include_html (or a version) also returns that version's HTML so you can iterate on it.", "GET", "/api/companies/{id}/site", map[string]any{
+			"id": companyID, "include_html": boo("return the HTML of the current version"), "version": num("return the HTML of this version")}, []string{"id"}},
+		{"save_site_brief", "Save the design brief for a company's redesign site (what the page should look like). Use it when the user describes the redesign in chat; the dashboard Site tab edits the same brief.", "PUT", "/api/companies/{id}/site/brief", map[string]any{
+			"id": companyID, "brief": str("goal, audience, tone, colours/brand, sections, must-keep content, references (markdown, ≤20000 chars)")}, []string{"id", "brief"}},
+		{"publish_site", "Publish a one-page redesign concept as a new version, served at dev.stelarlab.co/site/{company}?key=… (link returned). html must be a complete self-contained document; with the stdio proxy you can pass file_path instead of html. Read warnings in the result and fix them.", "POST", "/api/companies/{id}/site/publish", map[string]any{
+			"id": companyID, "html": str("complete HTML document, ≤1 MB, inline CSS/JS only"), "file_path": str("path to a local .html file — stdio mode only"),
+			"note": str("what changed in this version")}, []string{"id"}},
 		{"list_opportunities", "List opportunity assessments (latest per company+category by default).", "GET", "/api/opportunities", map[string]any{
 			"review_status": enum("", "pending", "accepted", "rejected"), "category": str(""), "priority": enum("", "high", "medium", "low"),
 			"company_id": companyID, "min_score": num(""), "all": enum("1 = include superseded history", "1")}, nil},
@@ -156,7 +163,19 @@ contacts, revenue or employee counts. You cannot approve or send outreach, revie
 settings: those need a human in the dashboard. To evaluate a publication's design, call get_publication_pages
 for the cover and several internal pages, then add_publication_analysis. To record how a website looks, take
 screenshots with your own browser tools and attach them with save_website_screenshot, then add_website_analysis with
-source=ai and the screenshot ids in "screenshots". Base visual claims only on what the images show.`
+source=ai and the screenshot ids in "screenshots". Base visual claims only on what the images show.
+
+Redesign sites: to show a prospect a redesign, build ONE self-contained HTML page and publish it with publish_site. Brief:
+use the saved one (get_site), else the user's prompt (store it with save_site_brief), else derive it from get_company /
+get_website (audit findings, screenshots, publications). Page rules: complete document with <html lang>, <title> and a
+viewport meta; responsive (phone first); inline CSS, small inline JS at most (no external scripts, no forms, no iframes,
+no network calls, no localStorage/cookies; Google Fonts are allowed); semantic landmarks, good contrast, alt text;
+images only as https:// or data: URLs; external links need target="_blank" rel="noopener". Use only facts already in the company record: never invent clients, numbers, testimonials, awards or
+quotes — use clearly marked placeholder copy instead. End with a small footer "Design concept — not the company's
+official website". A black "Made with love by Stelar" bar is added above every page automatically: don't add your own and
+don't reserve space for it (the page renders in a frame below it). Always read the "warnings" in the publish result and
+fix them in a new version. Publishing goes live immediately at the returned url; only a human can unpublish or
+rotate the key.`
 
 func mcpHandler(api http.Handler) http.Handler {
 	server := newMCPServer(api, false)
@@ -210,18 +229,25 @@ func newMCPServer(api http.Handler, local bool) *mcp.Server {
 			}
 			if p, ok := args["file_path"].(string); ok && p != "" {
 				if !local {
-					return errResult("file_path only works with the local stdio proxy (okane mcp-stdio); over HTTP send image_url or image_base64"), nil
+					return errResult("file_path only works with the local stdio proxy (okane mcp-stdio); over HTTP send the content inline (image_url/image_base64, or html)"), nil
 				}
 				b, err := os.ReadFile(p)
 				if err != nil {
 					return errResult("cannot read file_path: " + err.Error()), nil
 				}
-				if len(b) > maxImageBytes {
-					return errResult("file larger than 10 MB"), nil
-				}
-				args["image_base64"] = base64.StdEncoding.EncodeToString(b)
-				if args["page_url"] == nil {
-					args["page_url"] = "file:" + filepath.Base(p)
+				if t.name == "publish_site" {
+					if len(b) > maxSiteHTML {
+						return errResult("file larger than 1 MB"), nil
+					}
+					args["html"] = string(b)
+				} else {
+					if len(b) > maxImageBytes {
+						return errResult("file larger than 10 MB"), nil
+					}
+					args["image_base64"] = base64.StdEncoding.EncodeToString(b)
+					if args["page_url"] == nil {
+						args["page_url"] = "file:" + filepath.Base(p)
+					}
 				}
 			}
 			delete(args, "file_path")

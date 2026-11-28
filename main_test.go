@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"html/template"
 	"image"
 	"image/png"
 	"net"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestNormalizeDomain(t *testing.T) {
@@ -164,5 +167,121 @@ func TestSniffImageAndBlockedIP(t *testing.T) {
 		if got := blockedIP(net.ParseIP(ip)); got != want {
 			t.Errorf("blockedIP(%s) = %v", ip, got)
 		}
+	}
+}
+
+func TestSlugify(t *testing.T) {
+	for in, want := range map[string]string{
+		"ABM Fujiya Berhad":             "abm-fujiya-berhad",
+		"PT Bank Mandiri (Persero) Tbk": "pt-bank-mandiri-persero-tbk",
+		"  Café  Ünïcode & Co.  ":       "cafe-unicode-co",
+		"日本語":                           "",
+		"!!!":                           "",
+		"a--b__c":                       "a-b-c",
+	} {
+		if got := slugify(in); got != want {
+			t.Errorf("slugify(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if s := slugify(strings.Repeat("abcdefghi ", 20)); len(s) > 60 || strings.HasSuffix(s, "-") {
+		t.Errorf("long slug = %q (%d)", s, len(s))
+	}
+}
+
+func TestSiteKey(t *testing.T) {
+	seen := map[string]bool{}
+	counts := map[byte]int{}
+	for i := 0; i < 20000; i++ {
+		k := newSiteKey()
+		if len(k) != 6 || strings.Trim(k, keyAlphabet) != "" {
+			t.Fatalf("bad key %q", k)
+		}
+		seen[k] = true
+		for j := 0; j < 6; j++ {
+			counts[k[j]]++
+		}
+	}
+	if len(seen) != 20000 { // 2.2 billion keys: 20000 draws should not collide
+		t.Errorf("only %d distinct keys in 20000 draws", len(seen))
+	}
+	for _, c := range keyAlphabet { // 120000 draws / 36 ≈ 3333 each (sd ≈ 57); a biased generator would drift far
+		if n := counts[byte(c)]; n < 3050 || n > 3620 {
+			t.Errorf("char %c drawn %d times (expected ~3333)", c, n)
+		}
+	}
+}
+
+func TestLintSiteHTML(t *testing.T) {
+	good := `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>X</title>
+		<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter"></head><body><script>document.title="x"</script></body></html>`
+	if errs, warns := lintSiteHTML(good); len(errs) != 0 || len(warns) != 0 {
+		t.Errorf("good page: errs=%v warns=%v", errs, warns)
+	}
+	for name, page := range map[string]string{
+		"empty":        "  ",
+		"fragment":     "<div>hi</div>",
+		"ext script":   `<!doctype html><html><body><script src="https://cdn.example/x.js"></script></body></html>`,
+		"meta refresh": `<!doctype html><html><head><meta http-equiv="refresh" content="0;url=https://evil.example"></head></html>`,
+	} {
+		if errs, _ := lintSiteHTML(page); len(errs) == 0 {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	_, warns := lintSiteHTML(`<!doctype html><html><head><link rel="stylesheet" href="https://cdn.example/a.css"></head>
+		<body><img src="http://x.example/a.png"><form action="/x"></form></body></html>`)
+	joined := strings.Join(warns, "|")
+	for _, want := range []string{"viewport", "<title>", "lang", "cdn.example", "http://", "<form>"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing warning about %q in %v", want, warns)
+		}
+	}
+}
+
+func TestIPGate(t *testing.T) {
+	g := &ipGate{max: 3, window: time.Hour, fails: map[string][]time.Time{}}
+	for i := 0; i < 3; i++ {
+		if !g.allow("1.1.1.1") {
+			t.Fatal("blocked too early")
+		}
+		g.fail("1.1.1.1")
+	}
+	if g.allow("1.1.1.1") {
+		t.Error("4th attempt allowed")
+	}
+	if !g.allow("2.2.2.2") {
+		t.Error("other IP affected")
+	}
+	g.window = time.Nanosecond
+	time.Sleep(time.Millisecond)
+	if !g.allow("1.1.1.1") {
+		t.Error("window did not expire")
+	}
+}
+
+func TestSiteCSPAndShell(t *testing.T) {
+	csp := siteCSP()
+	for _, must := range []string{"default-src 'none'", "connect-src 'none'", "form-action 'none'", "base-uri 'none'", "frame-ancestors 'self' https://okane.stelarlab.co"} {
+		if !strings.Contains(csp, must) {
+			t.Errorf("siteCSP missing %q: %s", must, csp)
+		}
+	}
+	if strings.Contains(csp, "script-src *") || strings.Contains(csp, "https://cdn") {
+		t.Error("siteCSP too open")
+	}
+	var buf bytes.Buffer
+	if err := shellTmpl.Execute(&buf, map[string]any{"Title": `<b>"x"</b>`, "Logo": template.URL("data:image/svg+xml;base64,AAAA"), "Src": "/site/a/page?key=ab12cd"}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, must := range []string{"Made with", "by</span>", `alt="Stelar"`, `<iframe src="/site/a/page?key=ab12cd"`, `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"`, "background:#000", "height:28px"} {
+		if !strings.Contains(out, must) {
+			t.Errorf("shell missing %q", must)
+		}
+	}
+	if strings.Contains(out, "<b>") {
+		t.Error("title not escaped")
+	}
+	if !bytes.Contains(stelarLogoSVG, []byte("<svg")) || bytes.Contains(stelarLogoSVG, []byte("#010101")) {
+		t.Error("embedded logo should be the white-wordmark SVG")
 	}
 }
