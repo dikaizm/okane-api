@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 	"net"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -283,5 +284,13 @@ func TestSiteCSPAndShell(t *testing.T) {
 	}
 	if !bytes.Contains(stelarLogoSVG, []byte("<svg")) || bytes.Contains(stelarLogoSVG, []byte("#010101")) {
 		t.Error("embedded logo should be the white-wordmark SVG")
+	}
+}
+
+func TestSiteHeadersNoTransform(t *testing.T) {
+	rec := httptest.NewRecorder()
+	siteHeaders(rec, siteCSP())
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store, no-transform" {
+		t.Errorf("Cache-Control = %q", cc)
 	}
 }

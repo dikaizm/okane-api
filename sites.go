@@ -409,7 +409,7 @@ func siteHeaders(w http.ResponseWriter, csp string) {
 	h.Set("Content-Security-Policy", csp)
 	h.Set("X-Robots-Tag", "noindex, nofollow, noarchive")
 	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("Cache-Control", "no-store")
+	h.Set("Cache-Control", "no-store, no-transform") // no-transform: Cloudflare must not inject analytics/rewrite HTML
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
 }
