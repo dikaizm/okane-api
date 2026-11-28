@@ -284,8 +284,9 @@ func TestSiteCSPAndShell(t *testing.T) {
 	if strings.Contains(out, "<b>") {
 		t.Error("title not escaped")
 	}
-	if !bytes.Contains(stelarLogoSVG, []byte("<svg")) || bytes.Contains(stelarLogoSVG, []byte("#010101")) {
-		t.Error("embedded logo should be the white-wordmark SVG")
+	if !bytes.Contains(stelarLogoSVG, []byte("<svg")) || bytes.Contains(stelarLogoSVG, []byte("#010101")) ||
+		!bytes.Contains(stelarLogoSVG, []byte(`fill="white"`)) || !bytes.Contains(stelarLogoSVG, []byte("<mask")) {
+		t.Error("embedded logo should be the official white-wordmark SVG, unmodified")
 	}
 }
 
