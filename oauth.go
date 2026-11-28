@@ -50,7 +50,7 @@ func oauthRoutes(mux *http.ServeMux) {
 func publicPath(p string) bool {
 	return p == "/api/health" || strings.HasPrefix(p, "/.well-known/") || strings.HasPrefix(p, "/oauth/") ||
 		strings.HasPrefix(p, "/files/") || // signed URLs, verified in signedFile
-		strings.HasPrefix(p, "/site/") // key-gated prospect sites, verified in serveSite
+		strings.HasPrefix(p, "/site/") || p == "/site-not-found" // key-gated prospect sites (verified in serveSite) + 404 page
 }
 
 // baseURL is PUBLIC_URL, or derived from the request (works behind a TLS-terminating proxy).

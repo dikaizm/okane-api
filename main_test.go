@@ -326,3 +326,36 @@ func TestCleanSlug(t *testing.T) {
 		t.Errorf("path-like input must be flattened to a safe slug, got %q, %v", got, err)
 	}
 }
+
+func TestNotFoundPage(t *testing.T) {
+	rec := httptest.NewRecorder()
+	notFound(rec)
+	body := rec.Body.String()
+	if rec.Code != 404 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
+		t.Errorf("status/type = %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	for _, must := range []string{"<h1>Not found</h1>", "<svg", `fill="currentColor"`, "A worried cartoon face", "Made with", `alt="Stelar"`, "prefers-color-scheme:dark"} {
+		if !strings.Contains(body, must) {
+			t.Errorf("404 page missing %q", must)
+		}
+	}
+	for _, mustNot := range []string{"xpacket", "<metadata", "Illustrator", "<script"} {
+		if strings.Contains(body, mustNot) {
+			t.Errorf("404 page contains %q", mustNot)
+		}
+	}
+	if h := rec.Header(); h.Get("Cache-Control") != "no-store, no-transform" || !strings.Contains(h.Get("X-Robots-Tag"), "noindex") {
+		t.Errorf("headers = %v", h)
+	}
+	// every failure kind renders the same body (no existence leak); 429 differs only by its own message
+	rec2 := httptest.NewRecorder()
+	notFound(rec2)
+	if rec2.Body.String() != body {
+		t.Error("404 body not deterministic")
+	}
+	rec3 := httptest.NewRecorder()
+	renderStatus(rec3, 429, "Too many attempts", "Please wait a few minutes before trying again.")
+	if rec3.Code != 429 || !strings.Contains(rec3.Body.String(), "Too many attempts") {
+		t.Errorf("429 page: %d", rec3.Code)
+	}
+}

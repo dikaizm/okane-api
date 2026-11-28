@@ -39,6 +39,8 @@ func siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/companies/{id}/site", setSitePublished)        // admin: unpublish / go live
 	mux.HandleFunc("GET /site/{slug}", serveSite)                             // public, key-gated: black bar + framed page
 	mux.HandleFunc("GET /site/{slug}/page", serveSitePage)                    // the framed page itself (iframe only)
+	mux.HandleFunc("/site/", notFoundHandler)                                 // anything else under /site/
+	mux.HandleFunc("/site-not-found", notFoundHandler)                        // target of the Caddy fallback on the sites host
 }
 
 type siteRow struct {
@@ -577,12 +579,49 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-func notFound(w http.ResponseWriter) {
+//go:embed assets/not-found.svg
+var notFoundSVG string
+
+// pageTmpl: the "Not found" / "Too many attempts" page. One body for every kind of failure so it can't reveal
+// whether a site exists. Same black Stelar bar as the sites; theme-aware; no scripts.
+var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>{{.Title}}</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#18181b;--muted:#71717a}
+@media(prefers-color-scheme:dark){:root{--bg:#0a0a0b;--fg:#f4f4f5;--muted:#a1a1aa}}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.bar{position:fixed;inset:0 0 auto 0;height:28px;z-index:2;background:#000;color:#d4d4d8;display:flex;align-items:center;justify-content:center;gap:6px;font:500 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif}
+.bar svg{width:12px;height:12px;fill:#f43f5e;flex:none}.bar a{display:flex;align-items:center;line-height:0}.bar img{height:14px;width:auto;display:block}
+main{min-height:100%;box-sizing:border-box;padding:56px 24px 32px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+main>svg{width:min(240px,60vw);height:auto;margin-bottom:8px}
+h1{margin:0;font-size:clamp(28px,6vw,40px);letter-spacing:-.02em}
+p{margin:8px 0 0;color:var(--muted);max-width:32ch}
+</style></head><body>
+<div class="bar" role="note"><span>Made with</span>
+<svg viewBox="0 0 24 24" role="img" aria-label="love"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+<span>by</span><a href="https://stelarlab.co" target="_blank" rel="noopener"><img alt="Stelar" src="{{.Logo}}"></a></div>
+<main>{{.Face}}<h1>{{.Heading}}</h1><p>{{.Message}}</p></main>
+</body></html>`))
+
+// renderStatus writes the styled page with the given status (404 / 429).
+func renderStatus(w http.ResponseWriter, code int, heading, message string) {
 	siteHeaders(w, shellCSP())
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(404)
-	w.Write([]byte("Not found"))
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	pageTmpl.Execute(w, map[string]any{
+		"Title": heading, "Heading": heading, "Message": message,
+		"Face": template.HTML(notFoundSVG), // our own embedded asset, not user input
+		"Logo": template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(stelarLogoSVG)),
+	})
 }
+
+func notFound(w http.ResponseWriter) {
+	renderStatus(w, 404, "Not found", "This page doesn't exist, or the link is no longer valid.")
+}
+
+// notFoundHandler: any other path on the sites host (/, /site/, /site/a/b/c, and Caddy's fallback for everything else).
+func notFoundHandler(w http.ResponseWriter, r *http.Request) { notFound(w) }
 
 var dummyKey = []byte("zzzzzz")
 
@@ -591,9 +630,8 @@ var dummyKey = []byte("zzzzzz")
 func lookupSite(w http.ResponseWriter, r *http.Request) (page, canonical string, ok bool) {
 	ip := clientIP(r)
 	if !siteGate.allow(ip) {
-		siteHeaders(w, shellCSP())
 		w.Header().Set("Retry-After", "600")
-		http.Error(w, "Too many attempts", http.StatusTooManyRequests)
+		renderStatus(w, http.StatusTooManyRequests, "Too many attempts", "Please wait a few minutes before trying again.")
 		return "", "", false
 	}
 	var key string
