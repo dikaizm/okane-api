@@ -33,7 +33,7 @@ go test ./...
 
 ## MCP
 
-33 tools (search_companies, add_publication, get_publication_pages → images, add_opportunity, draft_outreach, …).
+34 tools (search_companies, add_publication, get_publication_pages → images, add_opportunity, draft_outreach, …).
 
 **Prospect redesign sites** — an agent builds a one-page redesign concept and publishes it at
 `https://dev.stelarlab.co/site/{company-slug}?key={6 chars}`. Brief comes from the dashboard's Site tab or straight from
@@ -42,7 +42,10 @@ self-contained HTML document (`html`, or `file_path` via the stdio proxy). Versi
 live immediately, a human can rotate the key or unpublish (an agent can't put an unpublished site back live).
 Every page is served inside a fixed black bar "Made with ♥ by Stelar" (the page runs in a sandboxed iframe below it:
 no top navigation, storage or network access; CSP `connect-src 'none'`), is `noindex`, and wrong key / unknown slug /
-unpublished all return the same 404. Failed keys are rate-limited per IP (10 / 10 min).
+unpublished all return the same 404.
+The address defaults to the company name and can be changed (`set_site_address`, or `slug` on `publish_site`, or the
+dashboard): lowercase letters, digits, single hyphens, 3–60 chars, unique. Earlier addresses stay valid as aliases and
+308-redirect to the current one (only with the right key), so links already sent keep working. Failed keys are rate-limited per IP (10 / 10 min).
 
 **Website screenshots** — agents take screenshots with their own browser tools and attach them:
 `save_website_screenshot` with `file_path` (stdio proxy reads the local file), a public `image_url`, or `image_base64`
@@ -80,7 +83,7 @@ Host Caddy terminates TLS (`deploy/Caddyfile.snippet`) → `localhost:8031`. Pos
 `POST /api/discovery/publications` · `GET /api/discovery/runs` · `GET|POST /api/websites` · `GET /api/websites/{id}` ·
 `POST /api/websites/{id}/audit` · `POST /api/websites/{id}/analyses` · `GET|POST /api/opportunities` ·
 `PATCH /api/opportunities/{id}` · `GET|POST /api/contacts` · `GET|POST /api/outreach` · `PATCH /api/outreach/{id}` ·
-`GET /api/companies/{id}/site` · `PUT .../site/brief` · `POST .../site/publish` · `POST .../site/rotate-key` ·
+`GET /api/companies/{id}/site` · `PUT .../site/brief` · `POST .../site/publish` · `PUT .../site/slug` · `POST .../site/rotate-key` ·
 `PATCH .../site` · `GET /site/{slug}?key=` (public) · `GET|PUT /api/settings` · `GET|POST /api/websites/{id}/screenshots` · `GET /api/screenshots/{id}/image` ·
 `DELETE /api/screenshots/{id}` · `GET /api/oauth/clients` · `DELETE /api/oauth/clients/{id}` · `POST /api/owner/verify`
 

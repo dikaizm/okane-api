@@ -34,6 +34,7 @@ func siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/companies/{id}/site", getSite)
 	mux.HandleFunc("PUT /api/companies/{id}/site/brief", putSiteBrief)
 	mux.HandleFunc("POST /api/companies/{id}/site/publish", publishSite)
+	mux.HandleFunc("PUT /api/companies/{id}/site/slug", putSiteSlug)          // change the address; old one redirects
 	mux.HandleFunc("POST /api/companies/{id}/site/rotate-key", rotateSiteKey) // admin
 	mux.HandleFunc("PATCH /api/companies/{id}/site", setSitePublished)        // admin: unpublish / go live
 	mux.HandleFunc("GET /site/{slug}", serveSite)                             // public, key-gated: black bar + framed page
@@ -151,6 +152,96 @@ func ensureSite(ctx context.Context, companyID int64) (siteRow, error) {
 	return siteRow{}, errors.New("could not allocate a slug")
 }
 
+// ---- address (slug) ----
+
+var reSlug = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// errSlug is a user-facing problem with a requested address (→ 400).
+type errSlug string
+
+func (e errSlug) Error() string { return string(e) }
+
+// cleanSlug normalises what a person or agent typed ("Kedawung Setia" → "kedawung-setia") and validates it.
+func cleanSlug(in string) (string, error) {
+	s := strings.TrimSpace(strings.ToLower(in))
+	s = strings.TrimPrefix(strings.TrimPrefix(s, "/site/"), "/")
+	if !reSlug.MatchString(s) { // not already clean → try to make it clean (spaces, underscores, accents)
+		s = slugify(s)
+	}
+	switch {
+	case s == "":
+		return "", errSlug("address must contain letters or numbers (a-z, 0-9, single hyphens)")
+	case len(s) < 3 || len(s) > 60:
+		return "", errSlug("address must be 3–60 characters")
+	case !reSlug.MatchString(s):
+		return "", errSlug("address may only use a-z, 0-9 and single hyphens")
+	}
+	return s, nil
+}
+
+// changeSlug points the site at a new address. The old address stays valid as an alias (redirects, key still
+// required), so links already sent to prospects keep working. Returns the (possibly unchanged) site.
+func changeSlug(ctx context.Context, s siteRow, want string) (siteRow, error) {
+	slug, err := cleanSlug(want)
+	if err != nil {
+		return s, err
+	}
+	if slug == s.Slug {
+		return s, nil
+	}
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return s, err
+	}
+	defer tx.Rollback(ctx)
+	var taken bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sites WHERE slug = $1 AND id <> $2)
+		OR EXISTS (SELECT 1 FROM site_aliases WHERE slug = $1 AND site_id <> $2)`, slug, s.ID).Scan(&taken); err != nil {
+		return s, err
+	}
+	if taken {
+		return s, errSlug("address \"" + slug + "\" is already used by another site; pick a different one")
+	}
+	// own alias being reclaimed: remove it, then the current slug becomes the alias
+	if _, err := tx.Exec(ctx, `DELETE FROM site_aliases WHERE slug = $1 AND site_id = $2`, slug, s.ID); err != nil {
+		return s, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO site_aliases (slug, site_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, s.Slug, s.ID); err != nil {
+		return s, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE sites SET slug = $2, updated_at = now() WHERE id = $1`, s.ID, slug); err != nil {
+		return s, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return s, err
+	}
+	return loadSite(ctx, s.CompanyID)
+}
+
+func putSiteSlug(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Slug string `json:"slug"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	s, err := ensureSite(r.Context(), pathID(r))
+	if err == nil {
+		_, err = changeSlug(r.Context(), s, in.Slug)
+	}
+	var es errSlug
+	if errors.As(err, &es) {
+		fail(w, 400, es.Error())
+		return
+	}
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	out, err := siteView(r.Context(), pathID(r), false, 0)
+	respond(w, out, err)
+}
+
 // ---- validation ----
 
 var (
@@ -237,7 +328,12 @@ func siteView(ctx context.Context, companyID int64, includeHTML bool, version in
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"site": s, "versions": vs}
+	arows, _ := db.Query(ctx, `SELECT slug FROM site_aliases WHERE site_id = $1 ORDER BY created_at`, s.ID)
+	aliases, err := pgx.CollectRows(arows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"site": s, "versions": vs, "previous_addresses": aliases}
 	if includeHTML {
 		if version == 0 {
 			version = s.CurrentVersion
@@ -289,6 +385,7 @@ func publishSite(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		HTML string `json:"html"`
 		Note string `json:"note"`
+		Slug string `json:"slug"` // optional: change the address at the same time
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxSiteHTML*2)
 	if !decode(w, r, &in) {
@@ -304,6 +401,14 @@ func publishSite(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	s, err := ensureSite(ctx, pathID(r))
+	if err == nil && strings.TrimSpace(in.Slug) != "" {
+		s, err = changeSlug(ctx, s, in.Slug) // before publishing: a bad address rejects the whole request
+	}
+	var es errSlug
+	if errors.As(err, &es) {
+		fail(w, 400, es.Error())
+		return
+	}
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -483,18 +588,19 @@ var dummyKey = []byte("zzzzzz")
 
 // lookupSite checks the rate limit and key and returns the live page HTML. Unknown slug, wrong key and unpublished all
 // look identical (404) and all count as a failure. On !ok the response has already been written.
-func lookupSite(w http.ResponseWriter, r *http.Request) (string, bool) {
+func lookupSite(w http.ResponseWriter, r *http.Request) (page, canonical string, ok bool) {
 	ip := clientIP(r)
 	if !siteGate.allow(ip) {
 		siteHeaders(w, shellCSP())
 		w.Header().Set("Retry-After", "600")
 		http.Error(w, "Too many attempts", http.StatusTooManyRequests)
-		return "", false
+		return "", "", false
 	}
-	var key, page string
+	var key string
 	var published bool
-	err := db.QueryRow(r.Context(), `SELECT s.key, s.published, v.html FROM sites s
-		JOIN site_versions v ON v.site_id = s.id AND v.version = s.current_version WHERE s.slug = $1`, r.PathValue("slug")).Scan(&key, &published, &page)
+	err := db.QueryRow(r.Context(), `SELECT s.key, s.published, s.slug, v.html FROM sites s
+		JOIN site_versions v ON v.site_id = s.id AND v.version = s.current_version
+		WHERE s.slug = $1 OR s.id = (SELECT site_id FROM site_aliases WHERE slug = $1)`, r.PathValue("slug")).Scan(&key, &published, &canonical, &page)
 	want := []byte(key)
 	if err != nil {
 		want = dummyKey // compare anyway so timing doesn't reveal whether the slug exists
@@ -503,13 +609,13 @@ func lookupSite(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if err != nil || !published || !match {
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			respond(w, nil, err)
-			return "", false
+			return "", "", false
 		}
 		siteGate.fail(ip)
 		notFound(w)
-		return "", false
+		return "", "", false
 	}
-	return page, true
+	return page, canonical, true
 }
 
 //go:embed assets/stelar-bar.svg
@@ -539,8 +645,13 @@ iframe{position:fixed;top:28px;left:0;width:100%;height:calc(100% - 28px);border
 var reDocTitle = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
 func serveSite(w http.ResponseWriter, r *http.Request) {
-	page, ok := lookupSite(w, r)
+	page, canonical, ok := lookupSite(w, r)
 	if !ok {
+		return
+	}
+	if canonical != r.PathValue("slug") { // an old address: send them to the current one
+		siteHeaders(w, shellCSP())
+		http.Redirect(w, r, "/site/"+canonical+"?key="+url.QueryEscape(r.URL.Query().Get("key")), http.StatusPermanentRedirect)
 		return
 	}
 	title := "Website concept"
@@ -552,7 +663,7 @@ func serveSite(w http.ResponseWriter, r *http.Request) {
 	shellTmpl.Execute(w, map[string]any{
 		"Title": title,
 		"Logo":  template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(stelarLogoSVG)),
-		"Src":   "/site/" + r.PathValue("slug") + "/page?key=" + url.QueryEscape(r.URL.Query().Get("key")),
+		"Src":   "/site/" + canonical + "/page?key=" + url.QueryEscape(r.URL.Query().Get("key")),
 	})
 }
 
@@ -563,7 +674,7 @@ func serveSitePage(w http.ResponseWriter, r *http.Request) {
 		notFound(w)
 		return
 	}
-	page, ok := lookupSite(w, r)
+	page, _, ok := lookupSite(w, r)
 	if !ok {
 		return
 	}

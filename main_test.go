@@ -297,3 +297,32 @@ func TestSiteHeadersNoTransform(t *testing.T) {
 		t.Errorf("Cache-Control = %q", cc)
 	}
 }
+
+func TestCleanSlug(t *testing.T) {
+	ok := map[string]string{
+		"kedawungsetia":       "kedawungsetia",
+		"  Kedawung-Setia  ":  "kedawung-setia",
+		"Kedawung Setia":      "kedawung-setia",
+		"kedawung_setia":      "kedawung-setia",
+		"/site/kedawungsetia": "kedawungsetia",
+		"Café Ünïcode":        "cafe-unicode",
+		"abc":                 "abc",
+		"a--b":                "a-b",
+		"-pt-kedawung-setia-": "pt-kedawung-setia",
+		"2026-report":         "2026-report",
+	}
+	for in, want := range ok {
+		got, err := cleanSlug(in)
+		if err != nil || got != want {
+			t.Errorf("cleanSlug(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "   ", "ab", "日本語", "!!!", strings.Repeat("a", 61), "../etc/passwd/x/y"[:2]} {
+		if got, err := cleanSlug(bad); err == nil {
+			t.Errorf("cleanSlug(%q) accepted as %q", bad, got)
+		}
+	}
+	if got, err := cleanSlug("../etc/passwd"); err != nil || strings.ContainsAny(got, "./") {
+		t.Errorf("path-like input must be flattened to a safe slug, got %q, %v", got, err)
+	}
+}

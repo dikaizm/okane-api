@@ -234,3 +234,11 @@ CREATE TABLE IF NOT EXISTS site_versions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (site_id, version)
 );
+
+-- ---- v6: editable site address — old slugs keep working as aliases that redirect to the current one ----
+CREATE TABLE IF NOT EXISTS site_aliases (
+  slug       TEXT PRIMARY KEY,
+  site_id    BIGINT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS site_aliases_site_idx ON site_aliases(site_id);

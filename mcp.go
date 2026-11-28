@@ -124,9 +124,11 @@ func tools() []mcpTool {
 			"id": companyID, "include_html": boo("return the HTML of the current version"), "version": num("return the HTML of this version")}, []string{"id"}},
 		{"save_site_brief", "Save the design brief for a company's redesign site (what the page should look like). Use it when the user describes the redesign in chat; the dashboard Site tab edits the same brief.", "PUT", "/api/companies/{id}/site/brief", map[string]any{
 			"id": companyID, "brief": str("goal, audience, tone, colours/brand, sections, must-keep content, references (markdown, ≤20000 chars)")}, []string{"id", "brief"}},
+		{"set_site_address", "Change the public address (slug) of a company's redesign site, e.g. slug 'kedawungsetia' → dev.stelarlab.co/site/kedawungsetia?key=…. Lowercase letters, digits and single hyphens, 3–60 chars. The old address keeps working and redirects, so links already sent stay valid. Returns the new url — update any outreach draft that contains the old link.", "PUT", "/api/companies/{id}/site/slug", map[string]any{
+			"id": companyID, "slug": str("new address, e.g. kedawungsetia")}, []string{"id", "slug"}},
 		{"publish_site", "Publish a one-page redesign concept as a new version, served at dev.stelarlab.co/site/{company}?key=… (link returned). html must be a complete self-contained document; with the stdio proxy you can pass file_path instead of html. Read warnings in the result and fix them.", "POST", "/api/companies/{id}/site/publish", map[string]any{
 			"id": companyID, "html": str("complete HTML document, ≤1 MB, inline CSS/JS only"), "file_path": str("path to a local .html file — stdio mode only"),
-			"note": str("what changed in this version")}, []string{"id"}},
+			"note": str("what changed in this version"), "slug": str("optional: also change the public address (see set_site_address)")}, []string{"id"}},
 		{"list_opportunities", "List opportunity assessments (latest per company+category by default).", "GET", "/api/opportunities", map[string]any{
 			"review_status": enum("", "pending", "accepted", "rejected"), "category": str(""), "priority": enum("", "high", "medium", "low"),
 			"company_id": companyID, "min_score": num(""), "all": enum("1 = include superseded history", "1")}, nil},
@@ -175,7 +177,8 @@ quotes — use clearly marked placeholder copy instead. End with a small footer 
 official website". A black "Made with love by Stelar" bar is added above every page automatically: don't add your own and
 don't reserve space for it (the page renders in a frame below it). Always read the "warnings" in the publish result and
 fix them in a new version. Publishing goes live immediately at the returned url; only a human can unpublish or
-rotate the key.`
+rotate the key. The address defaults to the company name; change it with set_site_address (or slug on publish_site) —
+the old address redirects, but update the link in any outreach draft that uses it.`
 
 func mcpHandler(api http.Handler) http.Handler {
 	server := newMCPServer(api, false)
