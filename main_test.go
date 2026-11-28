@@ -202,7 +202,9 @@ func TestSiteKey(t *testing.T) {
 			counts[k[j]]++
 		}
 	}
-	if len(seen) != 20000 { // 2.2 billion keys: 20000 draws should not collide
+	// 20000 draws from 36^6 ≈ 2.2e9 keys: expected duplicates ≈ n²/2N ≈ 0.09 (≈9% chance of one), so allow a few;
+	// a weak generator would produce thousands.
+	if len(seen) < 19996 {
 		t.Errorf("only %d distinct keys in 20000 draws", len(seen))
 	}
 	for _, c := range keyAlphabet { // 120000 draws / 36 ≈ 3333 each (sd ≈ 57); a biased generator would drift far
